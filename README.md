@@ -28,20 +28,29 @@ The current project focuses on the data engineering pipeline and dataset quality
 
 ## Planned architecture
 
-1. Repository discovery
-2. Repository selection and quality scoring
-3. Repository registry
-4. Repository ingestion
-5. File extraction and classification
-6. Syntax-aware parsing
-7. Cleaning and normalization
-8. Data quality assessment
-9. Dataset transformation
-10. JSONL generation
-11. Repository-level dataset splitting
-12. Validation, manifests, and reporting
+The pipeline follows a staged architecture: repository metadata is discovered and reviewed first; only eligible, pinned revisions are ingested; extracted code then passes through parsing, normalization, quality checks, and deterministic dataset export.
 
-See [Technical Design](docs/TECHNICAL_DESIGN.md) and the [Roadmap](docs/ROADMAP.md).
+```mermaid
+flowchart TD
+    A["GitHub REST API"] --> B["Repository Discovery"]
+    B --> C["Selection & License Review"]
+    C -->|Eligible| D[("Repository Registry")]
+    C -->|Rejected / Review| X["Decision Record"]
+    D --> E["Revision Pinning<br/>Commit SHA"]
+    E --> F["Safe Repository Ingestion"]
+    F --> G["File Extraction & Classification"]
+    G --> H["Tree-sitter Parsing"]
+    H --> I["Cleaning & Normalization"]
+    I --> J["Quality Assessment"]
+    J -->|Pass| K["Dataset Transformation"]
+    J -->|Fail| Q["Rejected Samples & Report"]
+    K --> L["JSONL Serialization"]
+    L --> M["Repository-level Splitting"]
+    M --> N["Validation & Manifest"]
+    N --> O[("Versioned Dataset Release")]
+```
+
+See [Technical Design](docs/TECHNICAL_DESIGN.md) for component boundaries, data flow, storage zones, and processing details, and the [Roadmap](docs/ROADMAP.md) for delivery phases.
 
 ## Technology direction
 
