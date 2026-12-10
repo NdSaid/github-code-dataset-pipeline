@@ -125,7 +125,11 @@ class GitHubSearchClient:
             if response.status_code in (403, 429):
                 remaining = response.headers.get("X-RateLimit-Remaining")
                 retry_after = response.headers.get("Retry-After")
-                rate_limited = response.status_code == 429 or remaining == "0" or retry_after is not None
+                rate_limited = (
+                    response.status_code == 429
+                    or remaining == "0"
+                    or retry_after is not None
+                )
                 if rate_limited:
                     if attempt >= self._max_retries:
                         raise GitHubDiscoveryError("GitHub rate limit remained exhausted")
