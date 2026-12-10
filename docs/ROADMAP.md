@@ -1,0 +1,58 @@
+# Roadmap
+
+The project is delivered incrementally. Each phase should leave the repository in a testable state.
+
+## Phase 1 — Project Foundation
+- [x] Establish repository documentation and development conventions.
+- [x] Define the target architecture and governance principles.
+- [ ] Add the minimal Python package and test configuration.
+- [ ] Add continuous integration and baseline quality checks.
+- [ ] Confirm the project's license and contribution policy.
+
+## Phase 2 — Repository Discovery
+- [ ] Define typed discovery configuration.
+- [ ] Implement GitHub Search API query construction.
+- [ ] Add pagination, rate-limit handling, and retry behavior.
+- [ ] Normalize repository metadata.
+- [ ] Add mocked API tests and discovery reports.
+
+## Phase 3 — Repository Selection and Registry
+- [ ] Define eligibility rules and explainable quality signals.
+- [ ] Implement SQLite persistence and repository lifecycle states.
+- [ ] Record license evidence and review decisions.
+- [ ] Support manual review of candidate repositories.
+
+## Phase 4 — Repository Ingestion
+- [ ] Resolve immutable commit SHAs.
+- [ ] Implement safe, bounded repository retrieval.
+- [ ] Add idempotency, retries, and ingestion metadata.
+- [ ] Test untrusted-content and filesystem boundaries.
+
+## Phase 5 — Extraction and Parsing
+- [ ] Implement file enumeration and classification.
+- [ ] Add Tree-sitter integration for the first target language.
+- [ ] Extract syntax-aware samples and structural metadata.
+- [ ] Track parser coverage and failures.
+
+## Phase 6 — Cleaning and Quality
+- [ ] Implement normalization and generated-file filtering.
+- [ ] Add secret detection and duplicate detection.
+- [ ] Define quality metrics and configurable thresholds.
+- [ ] Produce quality assessment reports.
+
+## Phase 7 — Dataset Transformation and Export
+- [ ] Finalize versioned JSONL schemas.
+- [ ] Implement deterministic serialization.
+- [ ] Add repository-level split assignment.
+- [ ] Generate dataset manifests and checksums.
+- [ ] Validate release invariants.
+
+## Phase 8 — Operational Hardening
+- [ ] Add resumable orchestration and structured observability.
+- [ ] Evaluate PostgreSQL and object storage when justified.
+- [ ] Add performance benchmarks and resource limits.
+- [ ] Document operational procedures and release workflow.
+
+## Scope boundary
+
+Model training, fine-tuning, and model evaluation are not included in this roadmap.
