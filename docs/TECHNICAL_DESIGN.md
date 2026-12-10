@@ -169,6 +169,20 @@ sequenceDiagram
 
 Discovery results are candidates only. Search metadata is not proof of license compatibility or code quality.
 
+
+#### Discovery implementation boundary
+
+The first discovery increment is implemented as a small Python package under `src/code_dataset_pipeline/discovery/`:
+
+- `DiscoveryConfig` validates query constraints and pagination limits.
+- `build_search_query` builds a deterministic GitHub Search syntax string.
+- `GitHubSearchClient` calls the repository search endpoint, follows the API's pagination links, and applies bounded retries for transport errors, server errors, and exhausted rate limits.
+- `Repository` normalizes search-result metadata into an immutable domain model.
+
+The client only retrieves repository metadata. It does not clone repositories, assess license compatibility, or make eligibility decisions. A missing SPDX license value remains unknown and must not be interpreted as permission to reuse code.
+
+The client accepts an optional token and an injectable HTTP transport and sleep function. This supports authenticated use, deterministic tests, and avoiding real network calls in the test suite. Search results are candidates; later selection and license-review stages remain separate responsibilities.
+
 ### 5.2 Repository selection
 
 Apply configurable filters and scoring signals, such as:
