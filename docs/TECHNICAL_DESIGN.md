@@ -1,0 +1,274 @@
+# Technical Design — GitHub Code Dataset Pipeline
+
+## 1. Purpose
+
+This document defines the target architecture for a modular data engineering pipeline that discovers public GitHub repositories, ingests source code, processes files, and exports validated datasets in JSONL format.
+
+The pipeline is intended to create reproducible, traceable, quality-controlled datasets. Model training and fine-tuning are not part of this project's current scope.
+
+## 2. Objectives
+
+- Discover repositories matching configurable language and project criteria.
+- Track repository metadata, eligibility, and processing state.
+- Ingest a precise repository revision.
+- Extract and classify relevant files without executing repository code.
+- Parse supported languages using syntax-aware tooling.
+- Normalize content and remove unsuitable or duplicate samples.
+- Assess data quality and preserve provenance.
+- Generate versioned JSONL datasets and validation manifests.
+- Support leakage-resistant dataset splits.
+
+## 3. Non-goals
+
+- Training, fine-tuning, or evaluating language models.
+- Executing untrusted repository code, tests, scripts, or build systems.
+- Automatically assuming that publicly accessible code is licensed for reuse.
+- Treating raw source files as instruction/response examples without an explicit transformation and quality policy.
+
+## 4. High-level architecture
+
+The pipeline is organized as a sequence of independently testable stages:
+
+1. **Discovery:** search GitHub and collect repository metadata.
+2. **Selection:** filter candidates and calculate quality/eligibility signals.
+3. **Registry:** persist repository identity, metadata, revisions, and lifecycle state.
+4. **Ingestion:** retrieve repository content at an exact commit SHA.
+5. **Extraction:** enumerate files and classify source, test, documentation, configuration, generated, and binary content.
+6. **Parsing:** use language-aware parsers to extract syntax and structural context.
+7. **Normalization:** decode text, normalize line endings, remove unwanted artifacts, and detect secrets.
+8. **Quality assessment:** calculate measurable quality indicators and apply configurable rules.
+9. **Transformation:** produce explicitly defined sample types from eligible content.
+10. **Serialization:** write deterministic JSONL records.
+11. **Splitting:** create train/validation/test partitions at repository or repository-family level.
+12. **Validation and reporting:** verify schemas, counts, provenance, duplicates, and output manifests.
+
+Each stage should expose clear inputs, outputs, errors, and metrics. Stages should be restartable and should not silently mutate upstream artifacts.
+
+## 5. Component design
+
+### 5.1 Repository discovery
+
+**Input:** search configuration (language, topics, stars, update window, license filters, pagination limits).
+
+**Source:** GitHub REST Search API.
+
+**Responsibilities:**
+- Build explicit and reproducible search queries.
+- Handle pagination, rate limits, retries, and transient failures.
+- Collect repository identifiers and metadata, including owner, name, URL, primary language, stars, forks, creation/update timestamps, and license metadata when available.
+- Persist the search configuration and retrieval timestamp.
+
+Discovery results are candidates only. Search metadata is not proof of license compatibility or code quality.
+
+### 5.2 Repository selection
+
+Apply configurable filters and scoring signals, such as:
+- Language match and language distribution.
+- Repository activity and maintenance signals.
+- File and directory composition.
+- Test and documentation presence.
+- Repository size and extraction cost.
+- License identification and reuse policy.
+- Duplicate or fork relationships.
+
+Selection should support both automated decisions and a human-review state. Scores must be explainable; do not collapse legal eligibility into a generic quality score.
+
+### 5.3 Repository registry
+
+Start with SQLite for local development. Keep persistence behind a repository interface so PostgreSQL can be introduced later without changing pipeline business logic.
+
+Suggested entities:
+- `repository`: stable GitHub identity and metadata.
+- `repository_revision`: commit SHA and ingestion target.
+- `discovery_run`: query configuration and retrieval metadata.
+- `processing_run`: stage status, timestamps, errors, and metrics.
+- `license_assessment`: detected license, evidence, policy decision, and reviewer notes.
+- `dataset_release`: output version, manifest, and split metadata.
+
+Use explicit lifecycle states, for example: discovered, pending_review, eligible, rejected, queued, ingested, processed, exported, failed.
+
+### 5.4 Repository ingestion
+
+- Resolve and record the exact commit SHA before processing.
+- Retrieve source into an isolated working directory.
+- Make ingestion idempotent for a repository revision.
+- Support retries with bounded backoff.
+- Record clone/download duration, bytes, and outcome.
+- Enforce repository size, file count, and time limits.
+
+**Security boundary:** repository contents are untrusted data. Never execute scripts, tests, build tools, package hooks, or binaries from ingested repositories. Avoid loading repository configuration into trusted application processes.
+
+### 5.5 File extraction and classification
+
+Enumerate files without following unsafe links outside the repository boundary. Classify files into categories such as:
+- source code
+- tests
+- documentation
+- configuration
+- generated or vendored code
+- binary or unsupported content
+
+Use extension, path, size, and content heuristics. Keep classification decisions observable and configurable. Exclude generated/vendor content by default, with explicit overrides where justified.
+
+### 5.6 Syntax-aware parsing
+
+Use Tree-sitter for supported languages. Parsing should produce structured metadata rather than only text fragments:
+- language and parser version
+- node or construct type
+- source range
+- enclosing symbol or scope when available
+- imports and references when available
+- parse status and error indicators
+
+Preserve the original file and revision provenance. A parse failure should be recorded, not silently treated as valid structured output.
+
+### 5.7 Cleaning and normalization
+
+- Decode text with explicit encoding fallback rules.
+- Normalize line endings and apply a documented whitespace policy.
+- Remove binary, oversized, generated, and irrelevant files.
+- Detect and exclude secrets and credentials.
+- Apply configurable minimum/maximum sample lengths.
+- Detect exact duplicates and near-duplicates where appropriate.
+- Preserve enough context for samples to remain meaningful.
+
+Do not remove comments or documentation indiscriminately: they can contain useful semantic context. Cleaning rules must be versioned and testable.
+
+### 5.8 Data quality assessment
+
+Potential metrics:
+- parse success rate
+- empty/whitespace sample rate
+- duplicate rate
+- file and sample size distribution
+- language distribution
+- comment/documentation coverage
+- test/source ratio
+- secret scan findings
+- provenance completeness
+- license-policy eligibility coverage
+
+Quality thresholds should be configurable by language and sample type. Keep metric values and rejection reasons in processing reports.
+
+### 5.9 Dataset transformation
+
+Define sample schemas explicitly before implementation. Initial candidate sample types:
+- raw file or bounded source segment
+- syntax-aware function/class sample
+- contextual sample containing a symbol and selected surrounding context
+
+Instruction-style examples, if ever introduced, require a separate transformation strategy and quality controls. Raw repository content does not inherently contain instruction/response pairs.
+
+### 5.10 JSONL generation
+
+Each output line must be one valid JSON object encoded as UTF-8. Serialization should be deterministic for the same inputs and configuration.
+
+A conceptual record may include:
+- `sample_id`
+- `content`
+- `language`
+- `sample_type`
+- `source.repository`
+- `source.commit_sha`
+- `source.path`
+- `source.license`
+- `processing.parser_version`
+- `processing.pipeline_version`
+
+The final schema will be versioned and validated. Do not include secrets or unnecessary personal data in records.
+
+### 5.11 Dataset splitting
+
+Split by repository, or by repository family when forks and closely related repositories are identified. Do not randomly split individual samples from the same repository across train/validation/test: this can cause substantial data leakage.
+
+Persist split assignments and random seed/configuration in the release manifest.
+
+### 5.12 Validation and manifests
+
+A dataset release should include:
+- schema version
+- pipeline version
+- creation timestamp
+- source repository/revision inventory
+- license-policy summary
+- language and sample-type counts
+- split configuration
+- quality metrics
+- validation results
+- checksums for output files
+
+Validation should fail the release when mandatory invariants are violated.
+
+## 6. Storage layout
+
+A logical Bronze/Silver/Gold layout is recommended:
+
+- **Bronze:** immutable repository snapshots and raw extraction metadata.
+- **Silver:** classified, parsed, normalized, and quality-assessed intermediate records.
+- **Gold:** validated, versioned JSONL dataset releases and manifests.
+
+Local filesystem storage is sufficient initially. Storage interfaces should allow future object-storage integration. Large source datasets and cloned repositories should not be committed to this Git repository.
+
+## 7. Orchestration and observability
+
+Start with explicit Python stage functions and a simple command-line interface. Introduce a workflow orchestrator only when scheduling, concurrency, and recovery complexity justify it.
+
+Record structured logs and per-stage metrics:
+- run and repository identifiers
+- stage and status
+- elapsed time
+- processed/rejected counts
+- retry count
+- failure category
+- output artifact references
+
+Errors should be actionable and distinguish permanent validation failures from transient infrastructure failures.
+
+## 8. Configuration and secrets
+
+Use typed, validated configuration with environment-variable support. Keep safe defaults in configuration files and secrets outside version control. GitHub tokens must be provided through environment variables or a secret manager.
+
+The pipeline should respect GitHub API rate limits and avoid unnecessarily broad permissions.
+
+## 9. Testing strategy
+
+- Unit tests for query construction, filters, classification, normalization, schemas, and deterministic serialization.
+- Contract tests for stage inputs and outputs.
+- Integration tests using small, controlled fixtures.
+- API tests with mocked GitHub responses.
+- Security tests for path traversal, symlinks, secret detection, and untrusted content handling.
+- End-to-end tests over a tiny fixture dataset.
+
+Tests must not depend on executing code from arbitrary repositories.
+
+## 10. Initial technology choices
+
+| Concern | Initial direction |
+|---|---|
+| Language | Python 3.11+ |
+| GitHub metadata | GitHub REST API |
+| Registry | SQLite, behind an abstraction |
+| Parsing | Tree-sitter |
+| Serialization | JSONL |
+| Validation | Typed schemas and automated checks |
+| Testing | pytest |
+| Local artifacts | Filesystem with Bronze/Silver/Gold conventions |
+
+These are initial architectural choices and may be refined as implementation requirements become concrete.
+
+## 11. Key risks and mitigations
+
+| Risk | Mitigation |
+|---|---|
+| Unclear or incompatible licenses | Explicit license assessment and eligibility gate |
+| Malicious repository content | Never execute ingested code; isolate file processing |
+| API rate limits | Rate-limit awareness, bounded retries, caching |
+| Dataset leakage | Split by repository/repository family |
+| Duplicate or low-quality samples | Deduplication and measurable quality gates |
+| Lost provenance | Immutable commit SHA and source metadata on every sample |
+| Unreproducible outputs | Versioned configuration, schemas, and manifests |
+| Excessive storage/compute | Size limits, incremental processing, retention policies |
+
+## 12. Delivery strategy
+
+Implementation proceeds in phases, beginning with project foundation and then adding one independently testable pipeline capability at a time. See [ROADMAP.md](ROADMAP.md).
