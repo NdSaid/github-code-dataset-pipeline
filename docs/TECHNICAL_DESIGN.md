@@ -170,6 +170,19 @@ sequenceDiagram
 Discovery results are candidates only. Search metadata is not proof of license compatibility or code quality.
 
 
+#### Discovery request flow
+
+```mermaid
+flowchart TD
+    CFG["DiscoveryConfig"] --> QB["Query builder"]
+    QB --> CLIENT["GitHubSearchClient"]
+    CLIENT --> API["GitHub Search API"]
+    API --> PAGE["Paginated search results"]
+    PAGE --> NORMALIZE["Repository metadata normalization"]
+    NORMALIZE --> CANDIDATES["Candidate repositories"]
+    CLIENT -. "bounded retries / rate-limit backoff" .-> API
+```
+
 #### Discovery implementation boundary
 
 The first discovery increment is implemented as a small Python package under `src/code_dataset_pipeline/discovery/`:
