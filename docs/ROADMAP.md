@@ -5,8 +5,8 @@ The project is delivered incrementally. Each phase should leave the repository i
 ## Phase 1 — Project Foundation
 - [x] Establish repository documentation and development conventions.
 - [x] Define the target architecture and governance principles.
-- [ ] Add the minimal Python package and test configuration.
-- [ ] Add continuous integration and baseline quality checks.
+- [x] Add the minimal Python package and test configuration.
+- [x] Add continuous integration and baseline quality checks.
 - [ ] Confirm the project's license and contribution policy.
 
 ## Phase 2 — Repository Discovery
