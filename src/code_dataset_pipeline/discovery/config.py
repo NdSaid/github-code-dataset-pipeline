@@ -24,7 +24,9 @@ class DiscoveryConfig:
             raise ValueError("max_pages must be greater than or equal to one")
         if self.pushed_after is not None:
             try:
-                date.fromisoformat(self.pushed_after)
+                parsed_date = date.fromisoformat(self.pushed_after)
+                if parsed_date.isoformat() != self.pushed_after:
+                    raise ValueError("pushed_after must use YYYY-MM-DD format")
             except ValueError as exc:
                 raise ValueError("pushed_after must use a valid YYYY-MM-DD date") from exc
         if self.language is not None and not self.language.strip():
