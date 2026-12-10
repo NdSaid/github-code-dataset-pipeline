@@ -1,6 +1,7 @@
 """Typed configuration for GitHub repository discovery."""
 
 from dataclasses import dataclass
+from datetime import date
 
 
 @dataclass(frozen=True, slots=True)
@@ -22,11 +23,10 @@ class DiscoveryConfig:
         if self.max_pages < 1:
             raise ValueError("max_pages must be greater than or equal to one")
         if self.pushed_after is not None:
-            parts = self.pushed_after.split("-")
-            if len(parts) != 3 or not all(part.isdigit() for part in parts):
-                raise ValueError("pushed_after must use YYYY-MM-DD format")
-            if len(parts[0]) != 4 or len(parts[1]) != 2 or len(parts[2]) != 2:
-                raise ValueError("pushed_after must use YYYY-MM-DD format")
+            try:
+                date.fromisoformat(self.pushed_after)
+            except ValueError as exc:
+                raise ValueError("pushed_after must use a valid YYYY-MM-DD date") from exc
         if self.language is not None and not self.language.strip():
             raise ValueError("language must not be empty")
         if self.topic is not None and not self.topic.strip():
