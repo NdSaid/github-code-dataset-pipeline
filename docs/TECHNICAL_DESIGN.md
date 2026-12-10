@@ -44,6 +44,115 @@ The pipeline is organized as a sequence of independently testable stages:
 
 Each stage should expose clear inputs, outputs, errors, and metrics. Stages should be restartable and should not silently mutate upstream artifacts.
 
+### 4.1 End-to-end data flow
+
+This diagram shows the main processing path, including the license/eligibility gate and the quality-control branch. Rejected repositories or samples remain traceable through decision records and reports rather than silently disappearing.
+
+```mermaid
+flowchart TD
+    GH["GitHub REST Search API"] --> DISC["1. Discovery"]
+    DISC --> META["Repository metadata"]
+    META --> REVIEW{"2. Selection &<br/>license eligibility"}
+    REVIEW -->|Eligible| REG[("3. Repository Registry")]
+    REVIEW -->|Needs review / rejected| DEC["Decision and evidence"]
+    REG --> SHA["Pin exact commit SHA"]
+    SHA --> ING["4. Safe ingestion"]
+    ING --> RAW[("Bronze: immutable source snapshot")]
+    RAW --> EXT["5. File extraction & classification"]
+    EXT --> PARSE["6. Tree-sitter parsing"]
+    PARSE --> CLEAN["7. Cleaning & normalization"]
+    CLEAN --> SILVER[("Silver: normalized structured records")]
+    SILVER --> QA["8. Data quality assessment"]
+    QA -->|Pass| TRANSFORM["9. Dataset transformation"]
+    QA -->|Fail| REJECT["Quality report / rejected records"]
+    TRANSFORM --> JSONL["10. JSONL generation"]
+    JSONL --> SPLIT["11. Repository-level split"]
+    SPLIT --> VALIDATE["12. Schema & release validation"]
+    VALIDATE --> GOLD[("Gold: versioned dataset release")]
+    GOLD --> MANIFEST["Manifest, checksums & metrics"]
+```
+
+### 4.2 Logical component architecture
+
+The logical view separates external services, orchestration, domain components, persistence, and generated artifacts. The registry stores metadata and state; it does not replace the source snapshots or dataset files.
+
+```mermaid
+flowchart TB
+    subgraph External["External systems"]
+        API["GitHub REST API"]
+        REPOS["Git repositories"]
+    end
+
+    subgraph Runtime["Pipeline runtime"]
+        CLI["CLI / run entry point"]
+        ORCH["Pipeline coordinator"]
+        DISC["Discovery client"]
+        SELECT["Selection & policy engine"]
+        INGEST["Ingestion service"]
+        EXTRACT["Extraction & parser"]
+        CLEAN["Normalization & quality"]
+        EXPORT["Dataset exporter"]
+    end
+
+    subgraph Persistence["Persistence and artifacts"]
+        DB[("SQLite registry")]
+        BRONZE[("Bronze snapshots")]
+        SILVER[("Silver records")]
+        GOLD[("Gold JSONL releases")]
+        REPORTS["Logs, metrics & manifests"]
+    end
+
+    CLI --> ORCH
+    ORCH --> DISC
+    DISC <--> API
+    DISC --> SELECT
+    SELECT <--> DB
+    SELECT --> INGEST
+    INGEST <--> REPOS
+    INGEST --> DB
+    INGEST --> BRONZE
+    BRONZE --> EXTRACT
+    EXTRACT --> CLEAN
+    CLEAN --> SILVER
+    CLEAN --> DB
+    SILVER --> EXPORT
+    EXPORT --> GOLD
+    EXPORT --> REPORTS
+    ORCH --> REPORTS
+```
+
+### 4.3 Repository processing sequence
+
+The sequence below illustrates how a repository moves through selection and ingestion. The exact commit SHA is resolved and recorded before source files are processed. Repository contents are never executed.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant U as Pipeline Coordinator
+    participant G as GitHub API
+    participant P as Policy Engine
+    participant R as Registry
+    participant I as Ingestion Worker
+    participant S as Snapshot Storage
+
+    U->>G: Search repositories
+    G-->>U: Repository metadata
+    U->>P: Evaluate metadata and license evidence
+    P-->>U: Eligibility decision
+    alt Eligible
+        U->>R: Register repository
+        U->>G: Resolve default/ref commit
+        G-->>U: Exact commit SHA
+        U->>R: Persist revision and status
+        U->>I: Ingest repository at SHA
+        I->>S: Store immutable snapshot
+        S-->>I: Snapshot location and checksum
+        I->>R: Mark revision as ingested
+    else Rejected or manual review
+        U->>R: Store decision and evidence
+    end
+```
+
 ## 5. Component design
 
 ### 5.1 Repository discovery
@@ -208,6 +317,31 @@ A logical Bronze/Silver/Gold layout is recommended:
 - **Gold:** validated, versioned JSONL dataset releases and manifests.
 
 Local filesystem storage is sufficient initially. Storage interfaces should allow future object-storage integration. Large source datasets and cloned repositories should not be committed to this Git repository.
+
+### 6.1 Data zones and artifact lifecycle
+
+```mermaid
+flowchart LR
+    subgraph Bronze["Bronze — immutable inputs"]
+        B1["Repository snapshot"]
+        B2["Commit SHA & source metadata"]
+        B3["Raw extraction inventory"]
+    end
+    subgraph Silver["Silver — processed records"]
+        S1["Classified files"]
+        S2["Parsed syntax records"]
+        S3["Normalized samples"]
+        S4["Quality annotations"]
+    end
+    subgraph Gold["Gold — published dataset"]
+        G1["Versioned JSONL"]
+        G2["Repository-level splits"]
+        G3["Manifest & checksums"]
+    end
+    Bronze --> Silver --> Gold
+```
+
+The zones are logical boundaries, not necessarily separate storage products. Each transition should produce versioned outputs and retain links to the originating repository revision.
 
 ## 7. Orchestration and observability
 
