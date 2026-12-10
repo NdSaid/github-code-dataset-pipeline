@@ -10,11 +10,11 @@ The project is delivered incrementally. Each phase should leave the repository i
 - [x] Confirm the project's license and contribution policy.
 
 ## Phase 2 — Repository Discovery
-- [ ] Define typed discovery configuration.
-- [ ] Implement GitHub Search API query construction.
-- [ ] Add pagination, rate-limit handling, and retry behavior.
-- [ ] Normalize repository metadata.
-- [ ] Add mocked API tests and discovery reports.
+- [x] Define typed discovery configuration.
+- [x] Implement GitHub Search API query construction.
+- [x] Add pagination, rate-limit handling, and retry behavior.
+- [x] Normalize repository metadata.
+- [x] Add mocked API tests for the discovery client.
 
 ## Phase 3 — Repository Selection and Registry
 - [ ] Define eligibility rules and explainable quality signals.
