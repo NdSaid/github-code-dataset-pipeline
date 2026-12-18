@@ -2,7 +2,7 @@
 
 A modular, reproducible pipeline for discovering GitHub repositories and transforming source code into high-quality, validated datasets.
 
-> **Project status:** Phase 1 — Project Foundation. The repository currently contains the project specification and initial development conventions. Pipeline implementation will be delivered incrementally.
+> **Project status:** Phase 1 — Project Foundation is complete. Pipeline capabilities will be delivered incrementally.
 
 ## Goals
 
@@ -83,6 +83,7 @@ pytest
 ├── .env.example
 ├── .gitignore
 ├── CONTRIBUTING.md
+├── LICENSE
 ├── pyproject.toml
 └── SECURITY.md
 ```
@@ -101,4 +102,4 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for development conventions and the expec
 
 ## License
 
-No license has been selected for this project yet. Until a license is added, all rights are reserved by default.
+The project code is licensed under the [Apache License 2.0](LICENSE). This license applies to this project's code, not to source code collected from GitHub; dataset content remains subject to each source repository's license and the project's eligibility policy.

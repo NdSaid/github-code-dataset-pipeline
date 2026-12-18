@@ -7,7 +7,7 @@ The project is delivered incrementally. Each phase should leave the repository i
 - [x] Define the target architecture and governance principles.
 - [x] Add the minimal Python package and test configuration.
 - [x] Add continuous integration and baseline quality checks.
-- [ ] Confirm the project's license and contribution policy.
+- [x] Confirm the project's license and contribution policy.
 
 ## Phase 2 — Repository Discovery
 - [ ] Define typed discovery configuration.
