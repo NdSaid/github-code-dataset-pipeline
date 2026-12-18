@@ -57,7 +57,7 @@ class GitHubSearchClient:
         self._backoff_seconds = backoff_seconds
         self._sleep = sleep
 
-    def __enter__(self) -> "GitHubSearchClient":
+    def __enter__(self) -> GitHubSearchClient:
         return self
 
     def __exit__(self, *_: object) -> None:
@@ -126,9 +126,7 @@ class GitHubSearchClient:
                 remaining = response.headers.get("X-RateLimit-Remaining")
                 retry_after = response.headers.get("Retry-After")
                 rate_limited = (
-                    response.status_code == 429
-                    or remaining == "0"
-                    or retry_after is not None
+                    response.status_code == 429 or remaining == "0" or retry_after is not None
                 )
                 if rate_limited:
                     if attempt >= self._max_retries:
@@ -181,4 +179,4 @@ class GitHubSearchClient:
             except ValueError:
                 pass
 
-        return self._backoff_seconds * (2**attempt)
+        return self._backoff_seconds * (2.0**attempt)

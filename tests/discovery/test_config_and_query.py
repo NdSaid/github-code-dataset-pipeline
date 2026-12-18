@@ -15,8 +15,7 @@ def test_builds_query_from_config() -> None:
     )
 
     assert build_search_query(config, "archived:false") == (
-        "archived:false language:Python stars:>=50 "
-        "pushed:>=2025-01-01 topic:machine-learning"
+        "archived:false language:Python stars:>=50 pushed:>=2025-01-01 topic:machine-learning"
     )
 
 

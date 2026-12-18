@@ -32,7 +32,10 @@ def test_search_follows_next_page_link() -> None:
                 200,
                 json={"items": [repository_payload(1, "org/one")]},
                 headers={
-                    "Link": '<https://api.github.com/search/repositories?q=language%3APython&page=2>; rel="next"'
+                    "Link": (
+                        "<https://api.github.com/search/repositories?q=language%3APython&page=2>; "
+                        'rel="next"'
+                    )
                 },
             )
         return httpx.Response(200, json={"items": [repository_payload(2, "org/two")]})
