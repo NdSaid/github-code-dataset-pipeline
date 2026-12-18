@@ -50,3 +50,7 @@ Use concise, imperative commit messages. Conventional Commit prefixes are encour
 ## Dataset and license governance
 
 Do not assume that a public repository can be redistributed or used for dataset creation. License evidence and eligibility decisions must be recorded. Do not add source-code samples to fixtures unless their reuse terms are appropriate and documented.
+
+## Licensing contributions
+
+Contributions to this project are licensed under the Apache License 2.0, the same terms as the project. By submitting a contribution for inclusion, you agree to license it under those terms. No separate contributor license agreement is required.
