@@ -1,10 +1,17 @@
 """Tests for the GitHub Search API client."""
 
+import logging
+from collections.abc import Callable
+
 import httpx
 import pytest
 
-from code_dataset_pipeline.discovery.client import GitHubDiscoveryError, GitHubSearchClient
-from code_dataset_pipeline.discovery.config import DiscoveryConfig
+from code_dataset_pipeline.discovery import (
+    DiscoveryConfig,
+    GitHubDiscoveryError,
+    GitHubSearchClient,
+    Repository,
+)
 
 
 def repository_payload(repository_id: int, name: str) -> dict[str, object]:
@@ -84,3 +91,149 @@ def test_search_retries_rate_limit() -> None:
     assert len(results) == 1
     assert attempts == 2
     assert delays == [2.0]
+
+
+def search_with(
+    outcomes: list[httpx.Response | Exception],
+    *,
+    sleep: Callable[[float], None] = lambda _: None,
+    max_retries: int = 3,
+    max_retry_wait: float = 300.0,
+) -> list[Repository]:
+    """Run a search in which each request consumes the next outcome."""
+    remaining = iter(outcomes)
+
+    def handler(_: httpx.Request) -> httpx.Response:
+        outcome = next(remaining)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    with GitHubSearchClient(
+        transport=httpx.MockTransport(handler),
+        sleep=sleep,
+        max_retries=max_retries,
+        max_retry_wait=max_retry_wait,
+    ) as client:
+        return client.search(DiscoveryConfig(language="Python"))
+
+
+def success(*items: dict[str, object], **headers: str) -> httpx.Response:
+    return httpx.Response(200, json={"items": list(items)}, headers=headers)
+
+
+def test_search_retries_secondary_limit_identified_by_message() -> None:
+    delays: list[float] = []
+    limited = [
+        httpx.Response(
+            403,
+            json={"message": "You have exceeded a secondary rate limit."},
+            headers={"X-RateLimit-Remaining": "5", "X-RateLimit-Reset": "0"},
+        )
+        for _ in range(3)
+    ]
+
+    results = search_with(
+        [*limited, success(repository_payload(1, "org/one"))],
+        sleep=delays.append,
+        max_retry_wait=200,
+    )
+
+    assert len(results) == 1
+    assert delays == [60.0, 120.0, 200.0]
+
+
+def test_search_does_not_retry_other_forbidden_responses() -> None:
+    delays: list[float] = []
+
+    with pytest.raises(GitHubDiscoveryError, match="HTTP 403: Forbidden"):
+        search_with([httpx.Response(403, json={"message": "Forbidden"})], sleep=delays.append)
+
+    assert delays == []
+
+
+def test_search_waits_until_rate_limit_reset(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("code_dataset_pipeline.discovery.client.time.time", lambda: 1000.0)
+    delays: list[float] = []
+    limited = httpx.Response(
+        403, headers={"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "1030"}
+    )
+
+    search_with([limited, success()], sleep=delays.append)
+
+    assert delays == [30.0]
+
+
+def test_search_refuses_excessive_rate_limit_wait() -> None:
+    delays: list[float] = []
+
+    with pytest.raises(GitHubDiscoveryError, match="3600s"):
+        search_with([httpx.Response(429, headers={"Retry-After": "3600"})], sleep=delays.append)
+
+    assert delays == []
+
+
+def test_search_fails_when_rate_limit_persists() -> None:
+    limited = [httpx.Response(429, headers={"Retry-After": "1"}) for _ in range(2)]
+
+    with pytest.raises(GitHubDiscoveryError, match="remained exhausted"):
+        search_with(limited, max_retries=1)
+
+
+def test_search_backs_off_on_server_and_transport_errors() -> None:
+    delays: list[float] = []
+
+    search_with(
+        [httpx.Response(502), httpx.ConnectError("offline"), success()],
+        sleep=delays.append,
+    )
+
+    assert delays == [1.0, 2.0]
+
+
+@pytest.mark.parametrize(
+    ("outcomes", "message"),
+    [
+        ([httpx.Response(503), httpx.Response(503)], "HTTP 503"),
+        ([httpx.ConnectError("offline"), httpx.ConnectError("offline")], "after retries"),
+    ],
+)
+def test_search_fails_after_exhausting_retries(
+    outcomes: list[httpx.Response | Exception], message: str
+) -> None:
+    with pytest.raises(GitHubDiscoveryError, match=message):
+        search_with(outcomes, max_retries=1)
+
+
+@pytest.mark.parametrize(
+    ("response", "message"),
+    [
+        (httpx.Response(200, text="<html>"), "not JSON"),
+        (httpx.Response(301, headers={"Location": "https://example.test"}), "HTTP 301"),
+    ],
+)
+def test_search_wraps_unusable_responses(response: httpx.Response, message: str) -> None:
+    with pytest.raises(GitHubDiscoveryError, match=message):
+        search_with([response])
+
+
+def test_search_warns_about_incomplete_results(caplog: pytest.LogCaptureFixture) -> None:
+    response = httpx.Response(200, json={"incomplete_results": True, "items": []})
+
+    with caplog.at_level(logging.WARNING):
+        search_with([response])
+
+    assert "incomplete" in caplog.text
+
+
+def test_search_removes_duplicates_across_pages() -> None:
+    first = success(
+        repository_payload(1, "org/one"),
+        repository_payload(2, "org/two"),
+        Link='<https://api.github.com/search/repositories?q=x&page=2>; rel="next"',
+    )
+    second = success(repository_payload(2, "org/two"), repository_payload(3, "org/three"))
+
+    results = search_with([first, second])
+
+    assert [item.repository_id for item in results] == [1, 2, 3]

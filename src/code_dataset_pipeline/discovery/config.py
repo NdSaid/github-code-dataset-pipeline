@@ -33,3 +33,7 @@ class DiscoveryConfig:
             raise ValueError("language must not be empty")
         if self.topic is not None and not self.topic.strip():
             raise ValueError("topic must not be empty")
+        if self.language is not None and '"' in self.language:
+            raise ValueError("language must not contain double quotes")
+        if self.topic is not None and '"' in self.topic:
+            raise ValueError("topic must not contain double quotes")

@@ -36,3 +36,15 @@ def test_rejects_invalid_configuration(kwargs: dict[str, object], message: str) 
 def test_rejects_empty_query() -> None:
     with pytest.raises(ValueError, match="At least one"):
         build_search_query(DiscoveryConfig())
+
+
+def test_quotes_values_containing_spaces() -> None:
+    config = DiscoveryConfig(language=" Jupyter Notebook ")
+
+    assert build_search_query(config) == 'language:"Jupyter Notebook"'
+
+
+@pytest.mark.parametrize("field", ["language", "topic"])
+def test_rejects_double_quotes_in_values(field: str) -> None:
+    with pytest.raises(ValueError, match=field):
+        DiscoveryConfig(**{field: 'a" stars:>1'})  # type: ignore[arg-type]
