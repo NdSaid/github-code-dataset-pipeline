@@ -17,6 +17,7 @@ The project is delivered incrementally. Each phase should leave the repository i
 - [x] Add mocked API tests for the discovery client.
 
 ## Phase 3 — Repository Selection and Registry
+- [x] Extend repository metadata with selection signals.
 - [ ] Define eligibility rules and explainable quality signals.
 - [ ] Implement SQLite persistence and repository lifecycle states.
 - [ ] Record license evidence and review decisions.

@@ -26,6 +26,11 @@ def test_builds_query_from_config() -> None:
         ({"per_page": 101}, "per_page"),
         ({"max_pages": 0}, "max_pages"),
         ({"pushed_after": "2025/01/01"}, "YYYY-MM-DD"),
+        ({"pushed_after": "20250101"}, "YYYY-MM-DD"),
+        ({"pushed_after": "2025-02-30"}, "YYYY-MM-DD"),
+        ({"per_page": 0}, "per_page"),
+        ({"language": "  "}, "language"),
+        ({"topic": ""}, "topic"),
     ],
 )
 def test_rejects_invalid_configuration(kwargs: dict[str, object], message: str) -> None:

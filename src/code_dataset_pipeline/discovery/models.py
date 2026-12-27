@@ -1,11 +1,44 @@
 """Domain models returned by repository discovery."""
 
 from dataclasses import dataclass
+from datetime import datetime
+
+
+def _text(value: object) -> str | None:
+    """Return non-blank text, or None."""
+    return value if isinstance(value, str) and value.strip() else None
+
+
+def _count(value: object) -> int | None:
+    """Return a non-negative integer, or None. Booleans are integers in Python, so exclude them."""
+    if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+        return value
+    return None
+
+
+def _flag(value: object) -> bool | None:
+    return value if isinstance(value, bool) else None
+
+
+def _timestamp(value: object) -> str | None:
+    """Return the original text when it is a valid ISO 8601 timestamp, or None."""
+    text = _text(value)
+    if text is None:
+        return None
+    try:
+        datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    return text
 
 
 @dataclass(frozen=True, slots=True)
 class Repository:
-    """Normalized metadata for a GitHub repository search result."""
+    """Normalized metadata for a GitHub repository search result.
+
+    Optional fields are None when GitHub does not provide a usable value, so that later
+    selection rules can tell "unknown" apart from a real value such as False or zero.
+    """
 
     repository_id: int
     full_name: str
@@ -17,41 +50,46 @@ class Repository:
     updated_at: str | None
     default_branch: str | None
     license_spdx_id: str | None
+    size_kb: int | None
+    is_fork: bool | None
+    is_archived: bool | None
+    pushed_at: str | None
+    topics: tuple[str, ...]
 
     @classmethod
     def from_api_item(cls, item: dict[str, object]) -> "Repository":
         """Normalize a GitHub Search API repository object."""
-        license_data = item.get("license")
-        license_spdx_id: str | None = None
-        if isinstance(license_data, dict):
-            spdx = license_data.get("spdx_id")
-            if isinstance(spdx, str):
-                license_spdx_id = spdx
-
-        repository_id = item.get("id")
-        full_name = item.get("full_name")
-        html_url = item.get("html_url")
-        if not isinstance(repository_id, int):
+        repository_id = _count(item.get("id"))
+        full_name = _text(item.get("full_name"))
+        html_url = _text(item.get("html_url"))
+        if not repository_id:
             raise ValueError("GitHub repository result is missing a valid numeric id")
-        if not isinstance(full_name, str) or not isinstance(html_url, str):
+        if full_name is None or html_url is None:
             raise ValueError("GitHub repository result is missing its name or URL")
 
-        description = item.get("description")
-        language = item.get("language")
-        updated_at = item.get("updated_at")
-        default_branch = item.get("default_branch")
-        stargazers_count = item.get("stargazers_count", 0)
-        forks_count = item.get("forks_count", 0)
+        license_data = item.get("license")
+        topics = item.get("topics")
 
         return cls(
             repository_id=repository_id,
             full_name=full_name,
             html_url=html_url,
-            description=description if isinstance(description, str) else None,
-            language=language if isinstance(language, str) else None,
-            stargazers_count=stargazers_count if isinstance(stargazers_count, int) else 0,
-            forks_count=forks_count if isinstance(forks_count, int) else 0,
-            updated_at=updated_at if isinstance(updated_at, str) else None,
-            default_branch=default_branch if isinstance(default_branch, str) else None,
-            license_spdx_id=license_spdx_id,
+            description=_text(item.get("description")),
+            language=_text(item.get("language")),
+            stargazers_count=_count(item.get("stargazers_count")) or 0,
+            forks_count=_count(item.get("forks_count")) or 0,
+            updated_at=_timestamp(item.get("updated_at")),
+            default_branch=_text(item.get("default_branch")),
+            license_spdx_id=(
+                _text(license_data.get("spdx_id")) if isinstance(license_data, dict) else None
+            ),
+            size_kb=_count(item.get("size")),
+            is_fork=_flag(item.get("fork")),
+            is_archived=_flag(item.get("archived")),
+            pushed_at=_timestamp(item.get("pushed_at")),
+            topics=(
+                tuple(topic for topic in map(_text, topics) if topic is not None)
+                if isinstance(topics, list)
+                else ()
+            ),
         )

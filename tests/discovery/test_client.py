@@ -237,3 +237,73 @@ def test_search_removes_duplicates_across_pages() -> None:
     results = search_with([first, second])
 
     assert [item.repository_id for item in results] == [1, 2, 3]
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "message"),
+    [
+        ({"timeout": 0}, "timeout"),
+        ({"max_retries": -1}, "max_retries"),
+        ({"backoff_seconds": -1}, "backoff_seconds"),
+        ({"max_retry_wait": -1}, "max_retry_wait"),
+    ],
+)
+def test_rejects_invalid_client_settings(kwargs: dict[str, float], message: str) -> None:
+    with pytest.raises(ValueError, match=message):
+        GitHubSearchClient(**kwargs)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(("token", "expected"), [("test-token", "Bearer test-token"), (None, None)])
+def test_sends_authorization_only_with_token(token: str | None, expected: str | None) -> None:
+    seen: list[str | None] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.headers.get("Authorization"))
+        return success()
+
+    with GitHubSearchClient(token, transport=httpx.MockTransport(handler)) as client:
+        client.search(DiscoveryConfig(language="Python"))
+
+    assert seen == [expected]
+
+
+def test_search_stops_at_max_pages() -> None:
+    calls = 0
+
+    def handler(_: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        link = f'<https://api.github.com/search/repositories?q=x&page={calls + 1}>; rel="next"'
+        return success(repository_payload(calls, "org/repo"), Link=link)
+
+    with GitHubSearchClient(transport=httpx.MockTransport(handler)) as client:
+        results = client.search(DiscoveryConfig(language="Python", max_pages=2))
+
+    assert calls == 2
+    assert len(results) == 2
+
+
+@pytest.mark.parametrize("payload", [[], {}, {"items": None}])
+def test_search_rejects_unexpected_payloads(payload: object) -> None:
+    with pytest.raises(GitHubDiscoveryError, match="unexpected search response"):
+        search_with([httpx.Response(200, json=payload)])
+
+
+def test_search_rejects_invalid_repository_metadata() -> None:
+    with pytest.raises(GitHubDiscoveryError, match="invalid metadata"):
+        search_with([success({"id": 1})])
+
+
+def test_search_skips_items_that_are_not_objects() -> None:
+    response = httpx.Response(200, json={"items": [None, repository_payload(1, "org/one")]})
+
+    assert [item.full_name for item in search_with([response])] == ["org/one"]
+
+
+def test_search_falls_back_when_rate_limit_headers_are_malformed() -> None:
+    delays: list[float] = []
+    headers = {"Retry-After": "soon", "X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "later"}
+
+    search_with([httpx.Response(429, headers=headers), success()], sleep=delays.append)
+
+    assert delays == [60.0]
