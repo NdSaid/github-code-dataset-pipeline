@@ -190,7 +190,7 @@ The first discovery increment is implemented as a small Python package under `sr
 - `DiscoveryConfig` validates query constraints and pagination limits.
 - `build_search_query` builds a deterministic GitHub Search syntax string.
 - `GitHubSearchClient` calls the repository search endpoint, follows the API's pagination links, removes duplicates, and applies bounded retries for transport errors, server errors, and primary or secondary rate limits. If GitHub asks for a wait longer than `max_retry_wait` (300 seconds by default), it raises `GitHubDiscoveryError` instead of blocking. It logs a warning when GitHub marks results as incomplete.
-- `Repository` normalizes search-result metadata into an immutable domain model.
+- `Repository` normalizes search-result metadata into an immutable domain model. It includes selection signals (size in KB, fork and archived status, last push date, and topics). Missing signals stay unknown (`None`) rather than defaulting to a value; missing topics become an empty tuple.
 
 The client only retrieves repository metadata. It does not clone repositories, assess license compatibility, or make eligibility decisions. A missing SPDX license value remains unknown and must not be interpreted as permission to reuse code.
 
