@@ -13,7 +13,9 @@ authors = []
 classifiers = [
     "License :: OSI Approved :: Apache Software License",
 ]
-dependencies = []
+dependencies = [
+    "httpx>=0.27,<1.0",
+]
 
 [project.optional-dependencies]
 dev = [
