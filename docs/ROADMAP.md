@@ -19,7 +19,8 @@ The project is delivered incrementally. Each phase should leave the repository i
 ## Phase 3 — Repository Selection and Registry
 - [x] Extend repository metadata with selection signals.
 - [ ] Define eligibility rules and explainable quality signals.
-- [ ] Implement SQLite persistence and repository lifecycle states.
+- [x] Implement SQLite persistence and record discovery runs.
+- [ ] Implement lifecycle state transitions with a license gate.
 - [ ] Record license evidence and review decisions.
 - [ ] Support manual review of candidate repositories.
 

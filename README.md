@@ -33,10 +33,10 @@ The pipeline follows a staged architecture: repository metadata is discovered an
 ```mermaid
 flowchart TD
     A["GitHub REST API"] --> B["Repository Discovery"]
-    B --> C["Selection & License Review"]
-    C -->|Eligible| D[("Repository Registry")]
+    B --> D[("Repository Registry")]
+    D --> C["Selection & License Review"]
     C -->|Rejected / Review| X["Decision Record"]
-    D --> E["Revision Pinning<br/>Commit SHA"]
+    C -->|Eligible| E["Revision Pinning<br/>Commit SHA"]
     E --> F["Safe Repository Ingestion"]
     F --> G["File Extraction & Classification"]
     G --> H["Tree-sitter Parsing"]
