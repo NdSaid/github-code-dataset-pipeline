@@ -4,6 +4,7 @@ from typing import Protocol
 
 from code_dataset_pipeline.discovery.config import DiscoveryConfig
 from code_dataset_pipeline.discovery.models import SearchResult
+from code_dataset_pipeline.registry.eligibility import EligibilityDecision
 from code_dataset_pipeline.registry.models import (
     DiscoveryRun,
     RegisteredRepository,
@@ -28,6 +29,13 @@ class RepositoryRegistry(Protocol):
 
     def fail_run(self, run_id: int, error: str) -> None:
         """Mark a running search as failed."""
+        ...
+
+    def record_eligibility(self, decision: EligibilityDecision) -> bool:
+        """Apply an eligibility decision to a discovered repository, atomically.
+
+        Returns False, changing nothing, if the repository is no longer discovered.
+        """
         ...
 
     def get_run(self, run_id: int) -> DiscoveryRun | None:

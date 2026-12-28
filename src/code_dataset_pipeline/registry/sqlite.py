@@ -14,6 +14,7 @@ from pathlib import Path
 from code_dataset_pipeline.discovery.config import DiscoveryConfig
 from code_dataset_pipeline.discovery.models import Repository, SearchResult
 from code_dataset_pipeline.registry.base import RegistryError
+from code_dataset_pipeline.registry.eligibility import CheckOutcome, EligibilityDecision
 from code_dataset_pipeline.registry.models import (
     DiscoveryRun,
     RegisteredRepository,
@@ -27,6 +28,12 @@ from code_dataset_pipeline.registry.schema import (
 )
 
 DEFAULT_REGISTRY_PATH = "./data/registry.sqlite3"
+
+_LICENSE_DECISIONS = {
+    CheckOutcome.PASS: "allowed",
+    CheckOutcome.REJECT: "denied",
+    CheckOutcome.REVIEW: "needs_review",
+}
 
 _UPSERT_REPOSITORY = """
     INSERT INTO repository (
@@ -134,6 +141,72 @@ class SQLiteRegistry:
         """Mark a running search as failed."""
         with self._transaction():
             self._finish_run(run_id, RunStatus.FAILED, self._now(), error=error)
+
+    def record_eligibility(self, decision: EligibilityDecision) -> bool:
+        """Apply an eligibility decision to a discovered repository, atomically.
+
+        Records the license evidence and the state change. Returns False, changing nothing,
+        if the repository has already left the discovered state. Raises RegistryError if the
+        repository is unknown, its license changed since the decision was made, or the
+        decision would make it eligible without an allowed license.
+        """
+        license_check = decision.license_check
+        if decision.state is RepositoryState.DISCOVERED:
+            raise RegistryError("An eligibility decision cannot keep a repository discovered")
+        if decision.state is RepositoryState.ELIGIBLE and (
+            license_check.outcome is not CheckOutcome.PASS
+            or license_check.value != decision.license_spdx_id
+        ):
+            raise RegistryError(
+                f"Repository {decision.repository_id} cannot become eligible"
+                " without an allowed license"
+            )
+        now = self._now()
+        with self._transaction():
+            row = self._connection.execute(
+                "SELECT state, license_spdx_id FROM repository WHERE repository_id = ?",
+                (decision.repository_id,),
+            ).fetchone()
+            if row is None:
+                raise RegistryError(f"Repository {decision.repository_id} is not registered")
+            if row["state"] != RepositoryState.DISCOVERED:
+                return False
+            if row["license_spdx_id"] != decision.license_spdx_id:
+                raise RegistryError(
+                    f"Repository {decision.repository_id}'s license changed since the decision"
+                )
+            self._connection.execute(
+                "INSERT INTO license_assessment (repository_id, detected_spdx_id, evidence_json,"
+                " decision, policy_version, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+                (
+                    decision.repository_id,
+                    decision.license_spdx_id,
+                    _to_json(
+                        {
+                            "source": "github_search_metadata",
+                            "reason_code": license_check.reason_code,
+                        }
+                    ),
+                    _LICENSE_DECISIONS[license_check.outcome],
+                    decision.policy_version,
+                    now,
+                ),
+            )
+            self._connection.execute(
+                "UPDATE repository SET state = ? WHERE repository_id = ?",
+                (decision.state, decision.repository_id),
+            )
+            self._add_state_event(
+                decision.repository_id,
+                RepositoryState.DISCOVERED,
+                decision.state,
+                decision.reason_code,
+                {"checks": [asdict(check) for check in decision.checks]},
+                now,
+                actor="eligibility",
+                rule_version=decision.policy_version,
+            )
+        return True
 
     def get_run(self, run_id: int) -> DiscoveryRun | None:
         """Return a run, or None if it does not exist."""
@@ -279,11 +352,23 @@ class SQLiteRegistry:
         reason_code: str,
         details: dict[str, object],
         now: str,
+        *,
+        actor: str = "discovery",
+        rule_version: str | None = None,
     ) -> None:
         self._connection.execute(
             "INSERT INTO state_event (repository_id, from_state, to_state, reason_code,"
-            " details_json, actor, created_at) VALUES (?, ?, ?, ?, ?, 'discovery', ?)",
-            (repository_id, from_state, to_state, reason_code, _to_json(details), now),
+            " details_json, actor, rule_version, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                repository_id,
+                from_state,
+                to_state,
+                reason_code,
+                _to_json(details),
+                actor,
+                rule_version,
+                now,
+            ),
         )
 
 

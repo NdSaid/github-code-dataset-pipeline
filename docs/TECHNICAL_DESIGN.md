@@ -238,12 +238,37 @@ The first registry increment is implemented under `src/code_dataset_pipeline/reg
 | `repository` | Latest metadata and selection state, keyed by GitHub's repository ID. Names are not unique because repositories can be renamed. |
 | `discovery_run` | Query, configuration, status, and outcome of each search. |
 | `discovery_result` | Repositories found by each run, with their metadata at that moment. |
-| `license_assessment` | Append-only license evidence and decisions. Created, not yet written to. |
+| `license_assessment` | Append-only license evidence and decisions, one row per eligibility decision. |
 | `state_event` | Append-only history of state changes. |
 
 Finding a repository again refreshes its metadata but keeps its state. The exception is an eligible repository whose license changes: it returns to `pending_review`. When runs overlap, metadata from the run that started last is kept. The database's `application_id` marks it as a registry and its `user_version` identifies the schema; files with any other values are refused.
 
-Eligibility rules, the remaining state transitions, the license gate, and manual review are not implemented yet.
+#### Eligibility rules and license gate
+
+`evaluate` in `registry/eligibility.py` applies versioned rules from `EligibilityPolicy` to a discovered repository. Each rule returns a check with an outcome (`pass`, `review` or `reject`), a reason code, and the value it looked at:
+
+| Check | Pass | Review | Reject |
+|---|---|---|---|
+| `license` | SPDX ID in `allowed_licenses` (default MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC) | missing, or `NOASSERTION` | any other license |
+| `fork` | not a fork | unknown | fork |
+| `archived` | not archived | unknown | archived |
+| `activity` | pushed within `max_inactive_days` (default 730) | unknown | older |
+
+Any rejecting check rejects the repository; otherwise any check needing review sends it to `pending_review`; otherwise it is `eligible`. Unknown metadata always needs review: it is never read as permission. The decision's reason code is the first rejecting check's, else the first one needing review, else `rules_passed`. Repository size is not a selection rule: GitHub's `size` includes git history, so it says little about the code that would be extracted. Size limits are enforced during ingestion instead.
+
+`run_eligibility` evaluates every `discovered` repository and calls `record_eligibility`, which in one transaction writes a `license_assessment` row, moves the repository to its new state, and adds a `state_event` with actor `eligibility`, the policy version as `rule_version`, and every check in `details_json`. Each repository has its own transaction, so an interrupted run keeps the decisions already made.
+
+`record_eligibility` enforces the license gate: it refuses to make a repository eligible unless the decision's license check passed for its current license, and refuses any decision made for a license that has since changed. It only moves repositories out of `discovered`, so decisions from reviewers are never overwritten by the rules.
+
+Allowed transitions so far:
+
+| From | To | By |
+|---|---|---|
+| (new) | `discovered` | discovery |
+| `discovered` | `eligible`, `pending_review`, `rejected` | eligibility rules |
+| `eligible` | `pending_review` | discovery, when the license changes |
+
+Manual review, which will move repositories out of `pending_review`, is not implemented yet.
 
 ### 5.4 Repository ingestion
 
