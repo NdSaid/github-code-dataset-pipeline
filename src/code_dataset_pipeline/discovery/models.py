@@ -3,15 +3,28 @@
 from dataclasses import dataclass
 from datetime import datetime
 
+# Largest integer that common databases, including SQLite, can store.
+_MAX_INTEGER = 2**63 - 1
+
 
 def _text(value: object) -> str | None:
-    """Return non-blank text, or None."""
-    return value if isinstance(value, str) and value.strip() else None
+    """Return non-blank text that can be encoded as UTF-8, or None."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        # JSON escapes can produce lone surrogates, which cannot be stored.
+        value.encode()
+    except UnicodeEncodeError:
+        return None
+    return value
 
 
 def _count(value: object) -> int | None:
-    """Return a non-negative integer, or None. Booleans are integers in Python, so exclude them."""
-    if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+    """Return a storable non-negative integer, or None.
+
+    Booleans are integers in Python, so exclude them.
+    """
+    if isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= _MAX_INTEGER:
         return value
     return None
 
@@ -93,3 +106,12 @@ class Repository:
                 else ()
             ),
         )
+
+
+@dataclass(frozen=True, slots=True)
+class SearchResult:
+    """Repositories returned by a search, and whether GitHub reported them as incomplete."""
+
+    query: str
+    repositories: tuple[Repository, ...]
+    incomplete_results: bool

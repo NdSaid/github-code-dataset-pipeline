@@ -10,7 +10,7 @@ from code_dataset_pipeline.discovery import (
     DiscoveryConfig,
     GitHubDiscoveryError,
     GitHubSearchClient,
-    Repository,
+    SearchResult,
 )
 
 
@@ -50,7 +50,7 @@ def test_search_follows_next_page_link() -> None:
     with GitHubSearchClient(transport=httpx.MockTransport(handler)) as client:
         results = client.search(DiscoveryConfig(language="Python", per_page=1, max_pages=2))
 
-    assert [item.full_name for item in results] == ["org/one", "org/two"]
+    assert [item.full_name for item in results.repositories] == ["org/one", "org/two"]
     assert len(calls) == 2
 
 
@@ -88,7 +88,7 @@ def test_search_retries_rate_limit() -> None:
     ) as client:
         results = client.search(DiscoveryConfig(language="Python"))
 
-    assert len(results) == 1
+    assert len(results.repositories) == 1
     assert attempts == 2
     assert delays == [2.0]
 
@@ -99,7 +99,7 @@ def search_with(
     sleep: Callable[[float], None] = lambda _: None,
     max_retries: int = 3,
     max_retry_wait: float = 300.0,
-) -> list[Repository]:
+) -> SearchResult:
     """Run a search in which each request consumes the next outcome."""
     remaining = iter(outcomes)
 
@@ -139,7 +139,7 @@ def test_search_retries_secondary_limit_identified_by_message() -> None:
         max_retry_wait=200,
     )
 
-    assert len(results) == 1
+    assert len(results.repositories) == 1
     assert delays == [60.0, 120.0, 200.0]
 
 
@@ -221,9 +221,11 @@ def test_search_warns_about_incomplete_results(caplog: pytest.LogCaptureFixture)
     response = httpx.Response(200, json={"incomplete_results": True, "items": []})
 
     with caplog.at_level(logging.WARNING):
-        search_with([response])
+        result = search_with([response])
 
     assert "incomplete" in caplog.text
+    assert result.incomplete_results is True
+    assert search_with([success()]).incomplete_results is False
 
 
 def test_search_removes_duplicates_across_pages() -> None:
@@ -236,7 +238,7 @@ def test_search_removes_duplicates_across_pages() -> None:
 
     results = search_with([first, second])
 
-    assert [item.repository_id for item in results] == [1, 2, 3]
+    assert [item.repository_id for item in results.repositories] == [1, 2, 3]
 
 
 @pytest.mark.parametrize(
@@ -280,7 +282,7 @@ def test_search_stops_at_max_pages() -> None:
         results = client.search(DiscoveryConfig(language="Python", max_pages=2))
 
     assert calls == 2
-    assert len(results) == 2
+    assert len(results.repositories) == 2
 
 
 @pytest.mark.parametrize("payload", [[], {}, {"items": None}])
@@ -297,7 +299,7 @@ def test_search_rejects_invalid_repository_metadata() -> None:
 def test_search_skips_items_that_are_not_objects() -> None:
     response = httpx.Response(200, json={"items": [None, repository_payload(1, "org/one")]})
 
-    assert [item.full_name for item in search_with([response])] == ["org/one"]
+    assert [item.full_name for item in search_with([response]).repositories] == ["org/one"]
 
 
 def test_search_falls_back_when_rate_limit_headers_are_malformed() -> None:

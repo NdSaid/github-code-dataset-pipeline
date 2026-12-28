@@ -10,7 +10,7 @@ from typing import Any
 import httpx
 
 from code_dataset_pipeline.discovery.config import DiscoveryConfig
-from code_dataset_pipeline.discovery.models import Repository
+from code_dataset_pipeline.discovery.models import Repository, SearchResult
 from code_dataset_pipeline.discovery.query import build_search_query
 
 logger = logging.getLogger(__name__)
@@ -81,10 +81,11 @@ class GitHubSearchClient:
         config: DiscoveryConfig,
         *,
         extra_query: str | None = None,
-    ) -> list[Repository]:
+    ) -> SearchResult:
         """Return unique repositories matching a query, up to the configured page limit.
 
-        A warning is logged when GitHub reports that a page of results is incomplete.
+        A warning is logged when GitHub reports that a page of results is incomplete, and the
+        result is marked as incomplete.
         """
         query = build_search_query(config, extra_query)
         params: dict[str, str | int] = {
@@ -97,6 +98,7 @@ class GitHubSearchClient:
         url: str | None = self.API_URL
         # Keyed by ID because results can shift between pages while paginating.
         repositories: dict[int, Repository] = {}
+        incomplete_results = False
 
         for _ in range(config.max_pages):
             if url is None:
@@ -109,6 +111,7 @@ class GitHubSearchClient:
             if not isinstance(payload, dict) or not isinstance(payload.get("items"), list):
                 raise GitHubDiscoveryError("GitHub returned an unexpected search response")
             if payload.get("incomplete_results") is True:
+                incomplete_results = True
                 logger.warning("GitHub search timed out; results may be incomplete")
 
             for item in payload["items"]:
@@ -124,7 +127,11 @@ class GitHubSearchClient:
             next_link = response.links.get("next")
             url = next_link.get("url") if next_link else None
 
-        return list(repositories.values())
+        return SearchResult(
+            query=query,
+            repositories=tuple(repositories.values()),
+            incomplete_results=incomplete_results,
+        )
 
     def _request(
         self,

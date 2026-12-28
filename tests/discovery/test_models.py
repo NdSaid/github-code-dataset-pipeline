@@ -80,17 +80,17 @@ def test_missing_optional_metadata_is_kept_unknown() -> None:
 @pytest.mark.parametrize(
     ("key", "values"),
     [
-        ("description", [None, 1, "", "  "]),
+        ("description", [None, 1, "", "  ", "broken \ud83d"]),
         ("language", [None, 1, "", "  "]),
         ("default_branch", [None, 1, "", "  "]),
         ("stargazers_count", [None, True, -1, 1.5, "10"]),
         ("forks_count", [None, True, -1, 1.5, "10"]),
-        ("size", [None, True, -1, 1.5, "10"]),
+        ("size", [None, True, -1, 1.5, "10", 2**63]),
         ("fork", [None, 0, 1, "false"]),
         ("archived", [None, 0, 1, "false"]),
         ("updated_at", [None, 5, "", "yesterday", "2025-13-01T00:00:00Z"]),
         ("pushed_at", [None, 5, "", "yesterday", "2025-13-01T00:00:00Z"]),
-        ("topics", [None, "python", {}, [], [None, 1, ""]]),
+        ("topics", [None, "python", {}, [], [None, 1, "", "\ud83d"]]),
         ("license", [None, "MIT", {}, {"spdx_id": None}, {"spdx_id": 1}, {"spdx_id": ""}]),
     ],
 )

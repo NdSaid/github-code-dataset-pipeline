@@ -30,8 +30,8 @@ The pipeline is intended to create reproducible, traceable, quality-controlled d
 The pipeline is organized as a sequence of independently testable stages:
 
 1. **Discovery:** search GitHub and collect repository metadata.
-2. **Selection:** filter candidates and calculate quality/eligibility signals.
-3. **Registry:** persist repository identity, metadata, revisions, and lifecycle state.
+2. **Registry:** persist every discovered repository's identity, metadata, revisions, and lifecycle state.
+3. **Selection:** filter registered candidates and calculate quality/eligibility signals.
 4. **Ingestion:** retrieve repository content at an exact commit SHA.
 5. **Extraction:** enumerate files and classify source, test, documentation, configuration, generated, and binary content.
 6. **Parsing:** use language-aware parsers to extract syntax and structural context.
@@ -52,10 +52,10 @@ This diagram shows the main processing path, including the license/eligibility g
 flowchart TD
     GH["GitHub REST Search API"] --> DISC["1. Discovery"]
     DISC --> META["Repository metadata"]
-    META --> REVIEW{"2. Selection &<br/>license eligibility"}
-    REVIEW -->|Eligible| REG[("3. Repository Registry")]
+    META --> REG[("2. Repository Registry")]
+    REG --> REVIEW{"3. Selection &<br/>license eligibility"}
     REVIEW -->|Needs review / rejected| DEC["Decision and evidence"]
-    REG --> SHA["Pin exact commit SHA"]
+    REVIEW -->|Eligible| SHA["Pin exact commit SHA"]
     SHA --> ING["4. Safe ingestion"]
     ING --> RAW[("Bronze: immutable source snapshot")]
     RAW --> EXT["5. File extraction & classification"]
@@ -105,7 +105,7 @@ flowchart TB
     CLI --> ORCH
     ORCH --> DISC
     DISC <--> API
-    DISC --> SELECT
+    DISC --> DB
     SELECT <--> DB
     SELECT --> INGEST
     INGEST <--> REPOS
@@ -137,10 +137,11 @@ sequenceDiagram
 
     U->>G: Search repositories
     G-->>U: Repository metadata
+    U->>R: Record run and register candidates
     U->>P: Evaluate metadata and license evidence
     P-->>U: Eligibility decision
+    U->>R: Store decision and evidence
     alt Eligible
-        U->>R: Register repository
         U->>G: Resolve default/ref commit
         G-->>U: Exact commit SHA
         U->>R: Persist revision and status
@@ -149,7 +150,7 @@ sequenceDiagram
         S-->>I: Snapshot location and checksum
         I->>R: Mark revision as ingested
     else Rejected or manual review
-        U->>R: Store decision and evidence
+        Note over U,R: Stop until a review changes the state
     end
 ```
 
@@ -221,7 +222,28 @@ Suggested entities:
 - `license_assessment`: detected license, evidence, policy decision, and reviewer notes.
 - `dataset_release`: output version, manifest, and split metadata.
 
-Use explicit lifecycle states, for example: discovered, pending_review, eligible, rejected, queued, ingested, processed, exported, failed.
+Repositories use the selection states `discovered`, `pending_review`, `eligible`, and `rejected`. Processing states such as queued, ingested, processed, exported, and failed describe one commit, so they belong to `repository_revision`. A failed download must not overwrite an eligibility decision.
+
+#### Registry implementation boundary
+
+The first registry increment is implemented under `src/code_dataset_pipeline/registry/`:
+
+- `RepositoryRegistry` is the storage-independent interface; `SQLiteRegistry` implements it with the standard library.
+- `run_discovery` runs a search and records it as completed or failed. A process that is killed outright leaves its run marked `running`.
+- All candidates are registered at discovery, so rejected repositories stay traceable.
+- `registry_path_from_env` reads `PIPELINE_REGISTRY_PATH`, defaulting to `./data/registry.sqlite3`.
+
+| Table | Contents |
+|---|---|
+| `repository` | Latest metadata and selection state, keyed by GitHub's repository ID. Names are not unique because repositories can be renamed. |
+| `discovery_run` | Query, configuration, status, and outcome of each search. |
+| `discovery_result` | Repositories found by each run, with their metadata at that moment. |
+| `license_assessment` | Append-only license evidence and decisions. Created, not yet written to. |
+| `state_event` | Append-only history of state changes. |
+
+Finding a repository again refreshes its metadata but keeps its state. The exception is an eligible repository whose license changes: it returns to `pending_review`. When runs overlap, metadata from the run that started last is kept. The database's `application_id` marks it as a registry and its `user_version` identifies the schema; files with any other values are refused.
+
+Eligibility rules, the remaining state transitions, the license gate, and manual review are not implemented yet.
 
 ### 5.4 Repository ingestion
 
