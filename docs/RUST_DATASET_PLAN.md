@@ -149,6 +149,7 @@ The tag evidence records the dependency kind, so an export can exclude dev-only 
 ## 8. Registry changes
 
 - **License eligibility is a legal property**, so it is the same for every subset.
+- **License evidence gets its own table.** R4 adds an append-only `license_evidence` table with `repository_id`, `source` (`cargo_toml`, `crates_io_dump` or `github`), `commit_sha` (null for the dump and GitHub), `crate_name` (nullable), `expression`, `fetched_at` and `details_json`. It has no decision column: decisions stay in `license_assessment`. Eligibility reads the latest evidence per source.
 - **Per-crate decisions need a new table.** Today `license_assessment` is keyed only by `repository_id`, and there is one `repository.state` column. Per-crate decisions and per-SHA confirmation need a table keyed by `(revision, crate, policy_version)`. That means a new `SCHEMA_VERSION` (2 or later; it is 1 today) and a migration.
 - **Mixed-license workspaces:** `repository.state` is `eligible` if at least one member crate is allowed. Samples are then filtered by their crate's license.
 - **Subset membership is a tag, not a state.** It goes in a new `revision_tag` table keyed by `(revision, tag_policy_version, tag)`, with the evidence (manifest path, dependency, dependency kind, version). Several members can supply evidence for one tag, so the evidence is stored as a list.
@@ -163,7 +164,7 @@ Each step is one PR and leaves the repository testable, as [ROADMAP.md](ROADMAP.
 | R1 | Address the PR #5 review: the gate re-evaluates the stored repository, policy fingerprint, evidence fields | 3 | — |
 | R2 | Split searches into slices, with coverage recorded (§3.1) | 2 | — |
 | R3 | Import the crates.io dump: crates, versions, default versions, dependencies, licenses, repository URLs (§3.2) | 2 | — |
-| R4 | License evidence before eligibility: root and member `Cargo.toml` at a pinned SHA, and dump licenses (§4) | 3 | R3 |
+| R4 | License evidence before eligibility: root and member `Cargo.toml` at a pinned SHA, and dump licenses; adds `license_evidence` (§4, §8) | 3 | R3 |
 | R5 | SPDX expression evaluation for `Cargo.toml` and crates.io license strings (§4) | 3 | R3, R4; R1 (soft) |
 | R6 | Ingestion at a pinned SHA through the repository tarball endpoint, with safe extraction and size limits; creates `repository_revision` | 4 | R1 |
 | R7 | Manifest parsing at the pinned SHA: workspace members, per-crate license decisions (§8), dependencies, lockfile versions; revision tags (§5) | 4 | R5, R6 |
@@ -172,11 +173,11 @@ Each step is one PR and leaves the repository testable, as [ROADMAP.md](ROADMAP.
 | R10 | Families and split assignment, without near-duplicate links (§7) | 7 | R3, R7 |
 | R11 | First subset export: **Rust × Tokio**, the largest and clearest subset | 7 | R7, R8, R9, R10 |
 
-R2 can run in parallel with R1. Several steps bump the schema (the dump import, ingestion and manifest parsing), so their migrations are done in sequence, not in parallel. Backend and Trunk follow R11 as new tag-policy versions, with no new stages.
+R2 can run in parallel with R1. Several steps bump the schema (the dump import, license evidence, ingestion and manifest parsing), so their migrations are done in sequence, not in parallel. Backend and Trunk follow R11 as new tag-policy versions, with no new stages.
 
 **License evidence before eligibility (R4).** The PR #5 rules reject `Unlicense` at discovery and send `NOASSERTION` to `pending_review`. Only `eligible` repositories are ingested, so `Cargo.toml` evidence read at ingestion would never reach them. R4 fetches the root and member `Cargo.toml` files through the contents API at a pinned SHA (about 1–3 core requests per repository), and/or takes the dump's `versions.license` where the repository URL matches. meilisearch's crates.io entry is a `0.0.0` placeholder with `repository = null`, so only its manifest helps.
 
-**SPDX evaluation (R5).** Its dependency on R1 is soft: both touch the same files, and R5 must change the policy fingerprint.
+**SPDX evaluation (R5).** Its dependency on R1 is soft: both touch the same files, and R5 must change the policy fingerprint. If D2 is accepted, R5 also re-evaluates repositories whose latest state event has actor `eligibility` and a policy fingerprint different from the current one. Reviewer decisions are never re-evaluated.
 
 **Ingestion (R6).**
 - GitHub's tarballs come from `git archive`, so `export-ignore` files are missing and submodule contents are not included. This is documented behaviour, not tested here.
@@ -187,7 +188,7 @@ R2 can run in parallel with R1. Several steps bump the schema (the dump import, 
 
 ## 10. Decisions for the maintainer
 
-D1–D6 come with a recommendation; D7 and D8 do not yet. None has been taken.
+Each decision comes with a recommendation. None has been taken.
 
 - **D1. License allowlist for Rust.**
   - *Recommendation:* keep the current list and evaluate SPDX expressions (§4). Evaluating expressions admits `Unlicense OR MIT` crates, such as ripgrep, only once manifest or dump evidence is read before the decision (R4), and once decisions made by the rules are re-evaluated (D2). So D1 depends on D2.
@@ -204,9 +205,9 @@ D1–D6 come with a recommendation; D7 and D8 do not yet. None has been taken.
   - *Recommendation:* Rust × Tokio, because a `Cargo.toml` dependency identifies it without ambiguity, and crates.io dependencies supply candidates (§3.2).
   - Rust × backend needs its crate list agreed first. Rust × Trunk's population is unmeasured. Topic tags undercount it (`topic:trunk` with `language:rust`: 46, including false positives such as trunk-based development), and code search finds about 5,200 `Trunk.toml` files and 9,800 `index.html` files with `data-trunk`, counted with no star filter.
 - **D7. Merge rule for families.** When two families that hold different splits merge, which split does the merged family get (§7)?
-  - *No recommendation yet.*
+  - *Recommendation:* when a test or validation family merges with a training family, the merged family takes the held-out split (test, then validation), so a published held-out set never loses repositories to training. The training repositories that move are listed in the release manifest.
 - **D8. Republishing dump data.** The dump states no license of its own, so whether dump-derived fields may be republished in release manifests is undecided.
-  - *No recommendation yet.*
+  - *Recommendation:* until the terms are clear, release manifests republish only crate names, versions and license expressions (the same facts visible on crates.io), plus the dump's date and checksum. They do not redistribute dump tables.
 
 ## 11. Risks
 
