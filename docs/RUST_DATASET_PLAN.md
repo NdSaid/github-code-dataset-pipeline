@@ -21,10 +21,11 @@ These add to the principles in [TECHNICAL_DESIGN.md](TECHNICAL_DESIGN.md).
    - Cargo 1.94 and later accepts TOML 1.1 in manifests, and `tomllib` in Python 3.11–3.14 does not (a multi-line inline table with a trailing comma fails), so some valid manifests will not parse.
    - A manifest that fails to parse is recorded as `manifest_unparsed`, never as "no dependency".
    - Size limits apply before parsing, and `RecursionError` is caught.
+   - Record the parser and Python version in the manifest evidence (Python 3.15 parses TOML 1.1; CI's 3.11–3.13 do not).
 2. **Tags describe a revision, not a repository.** Dependencies change from one commit to the next. A tag is recorded against the pinned commit SHA it was computed from.
 3. **Versions are part of the data.** APIs change across versions: Tokio 0.x vs 1.x, axum before 0.7 vs after, Leptos before 0.7 vs after. Each sample carries the resolved versions of the crates that define its subsets.
 4. **One split for all subsets.** Each repository family (§7) is assigned to train, validation or test, and every subset inherits that assignment. So, within a release, the same sample cannot be in two splits. Code in families that were never linked can still leak until near-duplicate detection exists and removes it (§7).
-5. **License evidence comes from the manifest where it exists.** GitHub's single `license.spdx_id` cannot express the SPDX expressions most Rust crates declare (§4).
+5. **License evidence comes from the manifest and the license files.** GitHub's single `license.spdx_id` cannot express the SPDX expressions most Rust crates declare (§4). The manifest can, but it is the publisher's declaration; the license files and per-file headers are the grant.
 
 ## 3. Finding repositories
 
@@ -41,13 +42,13 @@ GitHub search returns at most 1,000 results per query: asking for page 11 gives 
 | `stars:>=1000` | 2,757 |
 | `stars:50..52 pushed:2026-01-01..2026-12-31` | 555 |
 
-These ranges are inclusive, so neighbouring ranges share their boundary value. That is why the five star-range rows add up to 28,117 rather than 27,725. Slices must not overlap: `50..59`, `60..99`, and so on.
+These ranges are inclusive, so neighbouring ranges share their boundary value. That is why the five star-range rows add up to 28,117 rather than 27,725. The boundary values hold 393 repositories, and the rows were measured minutes apart: 28,117 − 393 = 27,724, not 27,725. Slices must not overlap: `50..59`, `60..99`, and so on.
 
 **Proposal:**
-- Split by star range, then by `pushed` date range, halving a slice until it holds fewer than 1,000 results. Then page through each slice.
+- Split by star range, then by `created` date range (immutable, unlike `pushed`), halving a slice until it holds fewer than 1,000 results. Then page through each slice.
 - Record each slice as its own discovery run. `build_search_query` only emits `>=`, so the slicing step must add range qualifiers, and a crawl ID in `config_json` that groups one crawl's runs. The runs together record coverage.
-- A crawl is complete within a run only if every slice holds under 1,000 results and is read to the end, with results deduplicated by repository ID.
-- Use `sort=stars`. The search API sorts only by `stars`, `forks`, `help-wanted-issues` or `updated` (best match is the default), and none of these is stable. Stars move least between pages. The current `sort=updated` (in `client.py`) is the worst choice: a repository pushed during the crawl jumps to page 1 and is skipped.
+- A crawl is complete only if each of its runs holds under 1,000 results, was read to the end and reported `incomplete_results = false`. Results are deduplicated by repository ID across the crawl's runs.
+- Use `sort=stars` with `order=asc`, reading slices from the lowest star range up. A repository that gains stars then moves toward pages and slices not yet read, and shows up twice (deduplicated) instead of being skipped. The search API sorts only by `stars`, `forks`, `help-wanted-issues` or `updated` (best match is the default), and none of these is stable. Stars move least between pages. The current `sort=updated` (in `client.py`) is the worst choice: a repository pushed during the crawl jumps to page 1 and is skipped.
 - Reproducibility comes from the recorded `discovery_result` rows. A re-run is a new snapshot.
 
 Budget: authenticated search allows 30 requests per minute. Reading 27,725 results at 100 per page takes about 280 page requests, plus one count request per slice, which is roughly 10 to 15 minutes at the limit. The client's existing rate-limit handling already covers this.
@@ -56,7 +57,7 @@ Budget: authenticated search allows 30 requests per minute. Reading 27,725 resul
 
 crates.io publishes a daily database dump (`https://static.crates.io/db-dump.tar.gz`, about 2.9 GB on 2027-01-01). It holds every crate and version, with the version's SPDX `license` expression, its dependencies, and the crate's `repository` URL. crates.io's data-access policy asks API clients to make at most 1 request per second and to send an identifying user agent, and it points to the dump for bulk use.
 
-`db-dump.zip` has the same contents as the tarball and supports HTTP range requests for single files. The needed tables are still most of the size (compressed: `versions.csv` about 1.39 GB, `crates.csv` 0.64 GB, `dependencies.csv` 0.53 GB, about 2.56 of 2.89 GB), so importing only those tables saves little. The personal-data tables (`users`, `oauth_github`, `crate_owners`) are not imported ([TECHNICAL_DESIGN.md](TECHNICAL_DESIGN.md) §5.10).
+`db-dump.zip` has the same contents as the tarball and supports HTTP range requests for single files. The needed tables are still most of the size (compressed: `versions.csv` about 1.39 GB, `crates.csv` 0.64 GB, `dependencies.csv` 0.53 GB, about 2.56 of 2.89 GB), so importing only those tables saves little. The personal-data tables (`users`, `oauth_github`, `crate_owners`) are not imported, and `versions.published_by` (a user ID) is dropped on import, in the spirit of [TECHNICAL_DESIGN.md](TECHNICAL_DESIGN.md) §5.10.
 
 The dump helps answer "which crates depend on Tokio?". The reverse-dependency endpoint reports 95,149 for `tokio`, 12,791 for `axum`, 1,867 for `actix-web`, 723 for `leptos` and 339 for `yew`. These totals count dependent crates, by each dependent's current default version, including dev-, build- and optional dependencies and any version requirement. For example, `tokio`'s top dependent, `futures-util`, has only a dev-dependency on `^0.1.11`. The dump's cache table for these counts is private, so rebuild them by joining `dependencies` to `default_versions`. A crates.io dependency is therefore a candidate signal, not a subset tag.
 
@@ -78,18 +79,19 @@ GitHub reports one license where Rust crates usually declare an SPDX expression:
 | ring | `NOASSERTION` | `Apache-2.0 AND ISC` |
 | meilisearch | `NOASSERTION` | `MIT` |
 
-rustls and serde have virtual workspace roots, so the license is the member crate's. meilisearch's comes through `[workspace.package]`.
+rustls and serde have virtual workspace roots, so the license is the member crate's. meilisearch's comes through `[workspace.package]`, but its root `LICENSE` adds BUSL-1.1 for Enterprise Edition files, so here GitHub's `NOASSERTION` is the more accurate signal.
 
 **Proposal:**
 - Read license evidence before the eligibility decision (step R4 in §9).
-- Record every source: the `license` field of `Cargo.toml` at the pinned commit, the license expression in the crates.io dump for the matching version, and GitHub's `spdx_id`. A disagreement goes to `needs_review`, except when GitHub reports `NOASSERTION` or picks one side of an `OR`.
+- Record every source: the `license` field of `Cargo.toml` at the pinned commit, the license expression in the crates.io dump for the matching version, GitHub's `spdx_id`, and the names and any `SPDX-License-Identifier` line of the root `LICENSE*`/`COPYING*` files (source `license_files`; a tree listing gives the names for free). A disagreement goes to `needs_review`. The only automatic exception is GitHub reporting one side of an `OR` that the manifest declares. `NOASSERTION` goes to review with the manifest expression attached: meilisearch shows why, since its crates declare `MIT` but its `LICENSE` is `MIT AND OpenLDAP AND BUSL-1.1`. GitHub reporting no license (`null`) also counts as a disagreement.
+- The dump's "matching version" is the version whose `.cargo_vcs_info.json` `git.sha1` is the pinned SHA, else the default version, recorded as such.
 - The dump's license is the same publisher declaration as `Cargo.toml` at publish time, so it is not independent evidence. `Cargo.toml` is a declaration; the LICENSE file is the grant. Per-file headers and `third_party/` directories (ring has one) can differ.
 - For workspaces, resolve `license.workspace = true` against `[workspace.package]` in the root manifest. Record a crate that declares `license-file` instead of `license` as `needs_review`.
 - Evaluate the expression instead of matching one identifier:
   - `A OR B` passes if either side is allowed;
   - `A AND B` passes only if both sides are;
   - a `WITH` exception goes to review unless it is explicitly listed;
-  - the deprecated `/` separator is handled, and `AND` binds before `OR`.
+  - `/` is read as `OR` (the legacy separator, as in `MIT/Apache-2.0`); `WITH` binds before `AND`, and `AND` before `OR`.
 - Store the expression, its source and the commit SHA in `license_assessment.evidence_json`.
 - A workspace whose member crates have different licenses is decided member by member. Samples keep the license of the crate they come from.
 
@@ -139,19 +141,20 @@ The tag evidence records the dependency kind, so an export can exclude dev-only 
 ## 7. Splits and repository families
 
 - **Families** group repositories that share code. A family contains:
-  - forks of one another (GitHub's `parent`/`source`). Search results carry only `is_fork`, and search excludes forks by default, so getting fork links costs a call per repository;
+  - forks of one another (GitHub's `parent`/`source`). None are eligible (search excludes forks and the fork rule rejects them), so fork links matter only if that rule changes. A detached fork shows as a non-fork and is caught only by near-duplicate removal (R9);
   - repositories that publish the same crate name. This means a crates.io crate whose repository URL matches, never a manifest `name` such as `app`.
 - **Assignment:** a deterministic hash of the family's stable ID, computed once and stored. Every subset reuses it.
 - **Families grow**, so family membership is versioned and each release pins its split assignment. When families merge, the assignment of the merged family and the list of moved repositories are recorded in the next release manifest. The merge rule is a maintainer decision (D7).
-- **Near-duplicates:** near-duplicate files found across families, such as vendored copies of popular crates, are removed instead of merging the families. The first release's split step ships without near-duplicate links; the removal is its own step (R9).
+- **Near-duplicates:** near-duplicate files found across families, such as vendored copies of popular crates, are removed instead of merging the families. The first release's split step ships without near-duplicate links; the removal is its own step (R9). The copy in the family assigned to training is removed. Between two held-out families, the copy in the later-discovered family is removed.
 - **Consequence:** a subset's test set is the part of the shared test set that carries its tag. Subset sizes follow from the shared split; they are not balanced independently.
 
 ## 8. Registry changes
 
 - **License eligibility is a legal property**, so it is the same for every subset.
-- **License evidence gets its own table.** R4 adds an append-only `license_evidence` table with `repository_id`, `source` (`cargo_toml`, `crates_io_dump` or `github`), `commit_sha` (null for the dump and GitHub), `crate_name` (nullable), `expression`, `fetched_at` and `details_json`. It has no decision column: decisions stay in `license_assessment`. Eligibility reads the latest evidence per source and crate, so every member of a workspace keeps its own license (see the mixed-workspace rule below).
+- **License evidence gets its own table.** R4 adds an append-only `license_evidence` table with `repository_id`, `source` (`cargo_toml`, `crates_io_dump`, `github` or `license_files`), `commit_sha` (null for the dump and GitHub), `crate_name` (nullable), `expression`, `fetched_at` and `details_json`. It has no decision column: decisions stay in `license_assessment`. Eligibility reads, per source, only the rows from that source's latest fetch (one `commit_sha` for `cargo_toml`, one dump date for `crates_io_dump`). A crate absent from that fetch has no evidence, whatever older fetches recorded.
 - **Per-crate decisions need a new table.** Today `license_assessment` is keyed only by `repository_id`, and there is one `repository.state` column. Per-crate decisions and per-SHA confirmation need a table keyed by `(revision, crate, policy_version)`. That means a new `SCHEMA_VERSION` (2 or later; it is 1 today) and a migration.
-- **Mixed-license workspaces:** `repository.state` is `eligible` if at least one member crate is allowed. Samples are then filtered by their crate's license.
+- **Mixed-license workspaces** (*proposed, see D9*): `repository.state` is `eligible` if at least one member crate is allowed. Non-allowed members are still downloaded and stored in Bronze, but never leave it. A file is exported only if it lies in a workspace member whose own decision at that revision is `allowed`. A file outside every member, in a non-member or excluded crate, or in a member with no `license` (or with `license-file`) is excluded. Release validation ([TECHNICAL_DESIGN.md](TECHNICAL_DESIGN.md) §5.12) fails if any exported sample's `source.license` does not pass the policy.
+- **Three tables, three roles.** `license_evidence` (R4) records what each source says, per crate and commit, and never decides. `license_assessment` records the repository-level decision that `repository.state` and the gate follow, with every member's expression, source, commit and per-crate result in `evidence_json`. The per-crate table (R7) records decisions at a pinned revision and is the only input to the sample filter. A reviewer's repository decision goes to `license_assessment` with `reviewer` set. A reviewer's crate decision goes to the per-crate table at the reviewed revision, and carries to a later revision only if that crate's `license` field and license files are unchanged.
 - **Subset membership is a tag, not a state.** It goes in a new `revision_tag` table keyed by `(revision, tag_policy_version, tag)`, with the evidence (manifest path, dependency, dependency kind, version). Several members can supply evidence for one tag, so the evidence is stored as a list.
 - **Evidence:** license evidence records its source, the expression and the commit (§4). This builds on the fixes requested in the PR #5 review: the policy fingerprint, the evaluation time, and the run ID.
 
@@ -164,31 +167,34 @@ Each step is one PR and leaves the repository testable, as [ROADMAP.md](ROADMAP.
 | R1 | Address the PR #5 review: the gate re-evaluates the stored repository, policy fingerprint, evidence fields | 3 | — |
 | R2 | Split searches into slices, with coverage recorded (§3.1) | 2 | — |
 | R3 | Import the crates.io dump: crates, versions, default versions, dependencies, licenses, repository URLs (§3.2) | 2 | — |
-| R4 | License evidence before eligibility: root and member `Cargo.toml` at a pinned SHA, and dump licenses; adds `license_evidence` (§4, §8) | 3 | R3 |
+| R4 | License evidence before eligibility: root and member `Cargo.toml` and license files at a pinned SHA, and dump licenses; adds `license_evidence` (§4, §8) | 3 | R3 |
 | R5 | SPDX expression evaluation for `Cargo.toml` and crates.io license strings (§4) | 3 | R1, R3, R4 |
-| R6 | Ingestion at a pinned SHA through the repository tarball endpoint, with safe extraction and size limits; creates `repository_revision` | 4 | R1 |
-| R7 | Manifest parsing at the pinned SHA: workspace members, per-crate license decisions (§8), dependencies, lockfile versions; revision tags (§5) | 4 | R5, R6 |
-| R8 | tree-sitter-rust extraction, classification (§6) and file-level imports | 5 | R6 |
-| R9 | Secret scan, and exact and near-duplicate removal | 6 | R8 |
+| R6 | Ingestion at a pinned SHA through the repository tarball endpoint, with safe extraction and size limits; creates `repository_revision` | 4 | R1, R4 |
+| R7 | Manifest parsing at the pinned SHA: workspace members, per-crate license decisions (§8; D5), dependencies, lockfile versions; revision tags (§5) | 4 | R5, R6 |
+| R8 | tree-sitter-rust extraction, classification (§6) and file-level imports | 5 | R6, R7 |
+| R9 | Secret scan, and exact and near-duplicate removal | 6 | R8, R10 |
 | R10 | Families and split assignment, without near-duplicate links (§7) | 7 | R3, R7 |
 | R11 | First subset export: **Rust × Tokio**, the largest and clearest subset | 7 | R7, R8, R9, R10 |
 
-R2 can run in parallel with R1. Several steps bump the schema (the dump import, license evidence, ingestion and manifest parsing), so their migrations are done in sequence, not in parallel. Backend and Trunk follow R11 as new tag-policy versions, with no new stages.
+R2 and R3 can run in parallel with R1. R3, R4, R6, R7 and R10 each add tables. Each takes the next `SCHEMA_VERSION` when it merges, and a PR that merges later renumbers its migration, so migrations stay sequential even when the work runs in parallel. The step numbers are labels: R10 lands before R9, which depends on it. Backend and Trunk follow R11 as new tag-policy versions, with no new stages.
 
-**License evidence before eligibility (R4).** The PR #5 rules reject `Unlicense` at discovery and send `NOASSERTION` to `pending_review`. Only `eligible` repositories are ingested, so `Cargo.toml` evidence read at ingestion would never reach them. R4 fetches the root and member `Cargo.toml` files through the contents API at a pinned SHA (about 1–3 core requests per repository), and/or takes the dump's `versions.license` where the repository URL matches. meilisearch's crates.io entry is a `0.0.0` placeholder with `repository = null`, so only its manifest helps.
+**License evidence before eligibility (R4).** The PR #5 rules reject `Unlicense` at eligibility and send `NOASSERTION` to `pending_review`. Only `eligible` repositories are ingested, so `Cargo.toml` evidence read at ingestion would never reach them. R4 resolves the SHA (1 request), lists the tree (1 request, which also yields the `LICENSE*` names), and fetches the root and each member `Cargo.toml` (1 each: ripgrep 10, rustls 14, meilisearch 22). The total is unmeasured and grows with member count. It also takes the dump's `versions.license` where the repository URL matches. meilisearch's crates.io entry is a `0.0.0` placeholder with `repository = null`, so only its manifest helps.
 
-**SPDX evaluation (R5).** It depends on R1, which introduces the policy fingerprint: R5 changes the license rule, so it must change the fingerprint, and the D2 re-evaluation below compares fingerprints. If D2 is accepted, R5 also re-evaluates repositories whose latest state event has actor `eligibility` and a policy fingerprint different from the current one. Reviewer decisions are never re-evaluated.
+**SPDX evaluation (R5).** It depends on R1, which introduces the policy fingerprint: R5 changes the license rule, so it must change the fingerprint, and the D2 re-evaluation below compares fingerprints. If D2 is accepted, R5 also re-evaluates repositories whose latest state event has actor `eligibility` and a policy fingerprint different from the current one. Reviewer decisions are never re-evaluated. R5 also changes the gate: its license input becomes the evaluated expression from `license_evidence`, not GitHub's `spdx_id`, and "the license changed" means that evidence changed. It adds the rule-made transitions that re-evaluation needs (`rejected`/`pending_review`/`eligible` → any, actor `eligibility`). A repository demoted after ingestion keeps its Bronze snapshot, and its revisions are marked excluded from export.
 
 **Ingestion (R6).**
+- R6 ingests the SHA that R4 evaluated, so the decision and the stored tree agree.
 - GitHub's tarballs come from `git archive`, so `export-ignore` files are missing and submodule contents are not included. This is documented behaviour, not tested here.
 - The archive's bytes may change, and only the extracted contents are stable, so record checksums of the files, not of the `.tar.gz`.
 - Extract with `tarfile`'s `filter="data"`. It needs Python 3.11.4 or later and the project's floor is 3.11, so require 3.11.4 or guard it.
 
-**Secret scan and duplicate removal (R9).** It runs before the first subset export. [SECURITY.md](../SECURITY.md) requires it: "Scan candidate content for secrets and exclude findings from dataset output."
+**Manifest parsing (R7).** If D5 is accepted, R7 confirms each crate's license at the pinned SHA and records the per-crate decision.
+
+**Secret scan and duplicate removal (R9).** It runs before the first subset export. [SECURITY.md](../SECURITY.md) requires it: "Scan candidate content for secrets and exclude findings from dataset output." A file whose header declares a license other than its crate's (an `SPDX-License-Identifier` line or a license notice) is excluded and counted in the export report.
 
 ## 10. Decisions for the maintainer
 
-Each decision comes with a recommendation. None has been taken.
+Each decision, D1–D9, comes with a recommendation. None has been taken.
 
 - **D1. License allowlist for Rust.**
   - *Recommendation:* keep the current list and evaluate SPDX expressions (§4). Evaluating expressions admits `Unlicense OR MIT` crates, such as ripgrep, only once manifest or dump evidence is read before the decision (R4), and once decisions made by the rules are re-evaluated (D2). So D1 depends on D2.
@@ -205,16 +211,18 @@ Each decision comes with a recommendation. None has been taken.
   - *Recommendation:* Rust × Tokio, because a `Cargo.toml` dependency identifies it without ambiguity, and crates.io dependencies supply candidates (§3.2).
   - Rust × backend needs its crate list agreed first. Rust × Trunk's population is unmeasured. Topic tags undercount it (`topic:trunk` with `language:rust`: 46, including false positives such as trunk-based development), and code search finds about 5,200 `Trunk.toml` files and 9,800 `index.html` files with `data-trunk`, counted with no star filter.
 - **D7. Merge rule for families.** When two families that hold different splits merge, which split does the merged family get (§7)?
-  - *Recommendation:* when a test or validation family merges with a training family, the merged family takes the held-out split (test, then validation), so a published held-out set never loses repositories to training. The training repositories that move are listed in the release manifest.
+  - *Recommendation:* when a test or validation family merges with a training family, the merged family takes the held-out split (test, then validation), so a published held-out set never loses repositories to training. The training repositories that move are listed in the release manifest. Anyone comparing a release-N model on the release N+1 test set must exclude them, and the manifest makes that possible.
 - **D8. Republishing dump data.** The dump states no license of its own, so whether dump-derived fields may be republished in release manifests is undecided.
   - *Recommendation:* until the terms are clear, release manifests republish only crate names, versions and license expressions (the same facts visible on crates.io), plus the dump's date and checksum. They do not redistribute dump tables.
+- **D9. Mixed-license workspaces.** What leaves Bronze when only some member crates are allowed (§8)? This is a licensing-policy choice with legal weight.
+  - *Recommendation:* non-allowed members stay in Bronze and never leave it. A file is exported only if it is in a member whose own decision at that revision is `allowed`. Files outside every member, in non-member or excluded crates, or in members with no `license` or with `license-file`, are excluded. Release validation fails if any exported sample's license does not pass the policy.
 
 ## 11. Risks
 
 | Risk | Mitigation |
 |---|---|
 | The API budget: 5,000 core requests per hour when authenticated. Ingestion takes about 2 core requests per repository, roughly 11 hours for about 27.7k repositories | Ingest in batches, resumably. One tarball gives the manifests at a pinned SHA with no extra requests per file (but see R6 on what it omits). |
-| Extra core requests: license evidence (R4, about 1–3 per repository) and resolving crate repository URLs to IDs (one per distinct URL) | Batch URL resolution through GraphQL. |
+| Extra core requests: license evidence (R4: 1 to resolve the SHA, 1 to list the tree, and 1 per `Cargo.toml`, so ripgrep 10, rustls 14 and meilisearch 22 manifests; the total is unmeasured and grows with member count) and resolving crate repository URLs to IDs (one per distinct URL) | Batch URL resolution through GraphQL. |
 | The crates.io dump's size (about 2.9 GB, and the needed tables are most of it) and format changes | Record the dump's date and checksum as evidence. |
 | Vendored and copied crates inflating subsets | Family grouping (§7) and near-duplicate removal (R9). |
 | Old APIs mixed with current ones | Version tags (§5). Exports can filter by version. |
